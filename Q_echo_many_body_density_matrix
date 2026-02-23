@@ -1,0 +1,438 @@
+rng('shuffle');
+rand_loop_tot = 1000;
+
+for rand_loop = 1:20
+    
+    % physical quantities
+    hbar = 1;
+    k_B = 1;
+    T = 0.1;
+    lattice_N1 = 10;
+    lattice_N2 = 10;
+    lattice_N3 = 10;
+    N_osc = lattice_N1*lattice_N2*lattice_N3;
+    a1 = [1 0 0];
+    a2 = [0 1 0];
+    a3 = [0 0 1];
+    coordination_num = 6;
+    
+    % ========== 新增：相互作用参数 ==========
+    Lambda = 0.1;  % 0.01 相互作用强度
+    use_mean_field = true;  % 是否使用平均场近似
+    mean_field_tolerance = 1e-6;  % 自洽迭代容忍度
+    max_mean_field_iter = 10;     % 最大自洽迭代次数
+    
+    % set up the un-perturbed Hamiltonian BASE template
+    energy_level_cut = 5;
+    H_0_base = zeros(energy_level_cut,energy_level_cut);
+    %H_0_base(2,2) = H_0_base(1,1)+0.6638;
+    H_0_base(2,2) = H_0_base(1,1)+0.3;
+    H_0_base(3,3) = H_0_base(2,2)+1;
+    H_0_base(4,4) = H_0_base(3,3)+1.7;
+    H_0_base(5,5) = H_0_base(4,4)+2.1;
+    
+    % 为每个ensemble创建稍微不同的H_0
+    H_0_ensemble = zeros(energy_level_cut, energy_level_cut, N_osc);
+    delta_energy_scale = 0.1; % 能级随机偏移的尺度
+    
+    for N_osc_label = 1:N_osc
+        % 基础H_0加上随机偏移
+        H_0_ensemble(:,:,N_osc_label) = H_0_base;
+        for level_label = 1:energy_level_cut
+            % 对角元添加小随机偏移
+            H_0_ensemble(level_label,level_label,N_osc_label) = H_0_base(level_label,level_label) + ...
+                delta_energy_scale * randn(1);
+        end
+    end
+    
+    x_all = zeros(N_osc,1);
+    y_all = zeros(N_osc,1);
+    z_all = zeros(N_osc,1);
+    
+    many_body_adj_matrix = zeros(N_osc,coordination_num);
+    
+    for lattice_label1 = 1:lattice_N1
+        for lattice_label2 = 1:lattice_N2
+            for lattice_label3 = 1:lattice_N3
+                label_UC = lattice_label1+lattice_N1*(lattice_label2-1)+lattice_N1*lattice_N2*(lattice_label3-1);
+                r_temp = a1*lattice_label1+a2*lattice_label2+a3*lattice_label3;
+                x_all(label_UC,1) = r_temp(1);
+                y_all(label_UC,1) = r_temp(2);
+                z_all(label_UC,1) = r_temp(3);
+                
+                for coordination = 1:coordination_num
+                    if coordination == 1
+                        lattice_label_nn_1 = lattice_label1+1;
+                        if lattice_label_nn_1 > lattice_N1
+                            lattice_label_nn_1 = lattice_label_nn_1-lattice_N1;
+                        end
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 2
+                        lattice_label_nn_1 = lattice_label1-1;
+                        if lattice_label_nn_1 < 1
+                            lattice_label_nn_1 = lattice_label_nn_1+lattice_N1;
+                        end
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 3
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2+1;
+                        if lattice_label_nn_2 > lattice_N2
+                            lattice_label_nn_2 = lattice_label_nn_2-lattice_N2;
+                        end
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 4
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2-1;
+                        if lattice_label_nn_2 < 1
+                            lattice_label_nn_2 = lattice_label_nn_2+lattice_N2;
+                        end
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 5
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3+1;
+                        if lattice_label_nn_3 > lattice_N3
+                            lattice_label_nn_3 = lattice_label_nn_3-lattice_N3;
+                        end
+                    elseif coordination == 6
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3-1;
+                        if lattice_label_nn_3 < 1
+                            lattice_label_nn_3 = lattice_label_nn_3+lattice_N3;
+                        end
+                    end
+                    
+                    label_nn_UC = lattice_label_nn_1+lattice_N1*(lattice_label_nn_2-1)+lattice_N1*lattice_N2*(lattice_label_nn_3-1);
+                    r_nn_temp = a1*lattice_label_nn_1+a2*lattice_label_nn_2+a3*lattice_label_nn_3;
+                    
+                    many_body_adj_matrix(label_UC,coordination) = label_nn_UC;
+                end
+            end
+        end
+    end
+    
+    % ========== 新增：创建邻居列表（方便后续访问） ==========
+    neighbors = cell(N_osc, 1);
+    for i = 1:N_osc
+        neighbors{i} = unique(many_body_adj_matrix(i, :));
+    end
+    
+    % 所有粒子共享同一个stress_tensor
+    strain_field_1 = 0.1;
+    strain_field_2 = 0.2;
+    
+    % 创建统一的stress_tensor（所有粒子相同）
+    stress_coeff_ext = 0.2;
+    rand_ext_coeff = stress_coeff_ext/10;
+    stress_coeff_int = 0.1;
+    rand_int_coeff = stress_coeff_int/10;
+    stress_tensor_ext = zeros(5,5);
+    stress_tensor_ext = stress_tensor_ext + stress_coeff_ext*[0 1/sqrt(2) 0 0 0; 1/sqrt(2) 0 1 0 0; 0 1 0 sqrt(3/2) 0; 0 0 sqrt(3/2) 0 sqrt(2); 0 0 0 sqrt(2) 0];
+    stress_tensor_int = stress_coeff_int*[0 0 0 0 0;0 1 0 0 0;0 0 3 0 0;0 0 0 6 0;0 0 0 0 10];
+    
+    % 复制给所有ensemble
+    stress_tensor_ext_tot = zeros(energy_level_cut,energy_level_cut,N_osc);
+    stress_tensor_int_tot = zeros(energy_level_cut,energy_level_cut,N_osc);
+    for label_osc = 1:N_osc
+        rand_ext_matrix_temp = rand_ext_coeff*(rand(energy_level_cut,energy_level_cut)-0.5*ones(energy_level_cut,energy_level_cut));
+        stress_tensor_ext_tot(:,:,label_osc) = stress_tensor_ext + (rand_ext_matrix_temp+rand_ext_matrix_temp')/2;
+        
+        rand_int_matrix_temp = rand_int_coeff*(rand(energy_level_cut,energy_level_cut)-0.5*ones(energy_level_cut,energy_level_cut));
+        stress_tensor_int_tot(:,:,label_osc) = stress_tensor_int + (rand_int_matrix_temp+rand_int_matrix_temp')/2;
+    end
+    
+    % 使用基础能级间距计算特征频率
+    energy_spacing_base = H_0_base(2,2) - H_0_base(1,1);
+    omega_strain = energy_spacing_base/hbar;
+    fprintf('基础特征频率: ω = %.4f\n', omega_strain);
+    fprintf('相互作用强度: Λ = %.4f\n', Lambda);
+    fprintf('使用平均场近似: %s\n', string(use_mean_field));
+    
+    dt = 0.1;
+    % 脉冲参数
+    tau1 = 5;                               % 第一个脉冲的时刻
+    signal_last_time_1 = 5*2*pi/omega_strain;                 % 第一个脉冲持续的时间
+    tau2 = 100*2*pi/omega_strain;           % 第二个脉冲的时刻
+    signal_last_time_2 = 5*2*pi/omega_strain;                 % 第二个脉冲持续的时间
+    % 理论echo时间
+    t_echo_theory = 2*(tau2+signal_last_time_2/2) - (tau1+signal_last_time_1/2);  % 2*60 - 20 = 100
+    
+    t_total = floor(t_echo_theory*1.1);
+    t = 0:dt:t_total;
+    Nt = length(t);
+    
+    % ========== 关键修改：初始化密度矩阵（而不是波函数） ==========
+    % 每个格点有自己的密度矩阵
+    rho = zeros(energy_level_cut, energy_level_cut, N_osc);
+    
+    fprintf('\n初始化热平衡密度矩阵...\n');
+    for N_osc_label = 1:N_osc
+        % 计算该格点的热平衡密度矩阵
+        H_0_current = H_0_ensemble(:,:,N_osc_label);
+        
+        % 对角化H_0以获得能量本征基
+        [V, D] = eig(H_0_current);
+        E_n = diag(D);
+        
+        % 在能量本征基中，热平衡密度矩阵是对角的
+        rho_diag = exp(-E_n/(k_B*T));
+        Z = sum(rho_diag);
+        rho_diag = rho_diag / Z;
+        
+        % 转回原始基
+        rho(:,:,N_osc_label) = V * diag(rho_diag) * V';
+        
+        % 验证：迹应为1，厄米性
+        trace_rho = trace(rho(:,:,N_osc_label));
+        hermiticity_err = norm(rho(:,:,N_osc_label) - rho(:,:,N_osc_label)', 'fro');
+        
+        if abs(trace_rho - 1) > 1e-10
+            warning('粒子 %d 的密度矩阵迹不是1: %.2e', N_osc_label, abs(trace_rho-1));
+        end
+        if hermiticity_err > 1e-10
+            warning('粒子 %d 的密度矩阵非厄米误差: %.2e', N_osc_label, hermiticity_err);
+        end
+    end
+    
+    fprintf('热平衡密度矩阵初始化完成。\n');
+    
+    % 预分配存储
+    stress_particle = zeros(Nt, N_osc);
+    stress_expectation = zeros(Nt, 1);
+    T_ext_expect_array = zeros(N_osc, 1);  % 存储当前含时微扰的stress tensor时间步的期望值
+    T_int_expect_array = zeros(N_osc, 1);  % 存储当前相互作用的Stress tensor时间步的期望值
+    
+    % ========== 新增：用于跟踪平均场迭代 ==========
+    mean_field_iter_counts = zeros(Nt, 1);
+    mean_field_errors = zeros(Nt, 1);
+    
+    % ========== 主演化循环 ==========
+    fprintf('\n开始时间演化（密度矩阵方法）...\n');
+    progress_step = floor(Nt/20);  % 每5%显示一次
+    last_progress = 0;  % 跟踪上次显示的进度
+    
+    for t_idx = 1:Nt-1
+        t_current = t(t_idx);
+        
+        current_progress = floor(100 * t_idx / (Nt-1));
+        if current_progress >= last_progress + 5  % 每5%显示一次
+            fprintf('当前进度: %d%% (时间: %.2f)\n', current_progress, t_current);
+            last_progress = current_progress;
+        end
+        
+        % ========== 计算所有格点的当前期望值 ==========
+        for N_osc_label = 1:N_osc
+            rho_current = rho(:,:,N_osc_label);
+            T_ext_current = stress_tensor_ext_tot(:,:,N_osc_label);
+            T_int_current = stress_tensor_int_tot(:,:,N_osc_label);
+            
+            T_ext_expect_array(N_osc_label) = trace(rho_current * T_ext_current);
+            T_int_expect_array(N_osc_label) = trace(rho_current * T_int_current);
+        end
+        
+        % ========== 平均场自洽迭代（如果需要） ==========
+        if use_mean_field
+            % 初始化自洽迭代
+            T_int_expect_old = T_int_expect_array;
+            mean_field_iter = 0;
+            converged = false;
+            
+            % 临时存储更新后的密度矩阵
+            rho_next_temp = rho;
+            
+            while mean_field_iter < max_mean_field_iter && ~converged
+                % 使用当前期望值更新所有密度矩阵
+                for N_osc_label = 1:N_osc
+                    rho_current = rho(:,:,N_osc_label);
+                    T_ext_current = stress_tensor_ext_tot(:,:,N_osc_label);
+                    H_0_current = H_0_ensemble(:,:,N_osc_label);
+                    T_int_current = stress_tensor_int_tot(:,:,N_osc_label);
+                    
+                    % ========== 构建有效哈密顿量 ==========
+                    H_eff = H_0_current;
+                    
+                    % 添加脉冲项
+                    if t_current >= tau1 && t_current <= tau1+signal_last_time_1
+                        phase_factor = cos(omega_strain*(t_current-tau1));
+                        H_eff = H_eff + strain_field_1 * phase_factor * T_ext_current;
+                    end
+                    
+                    if t_current >= tau2 && t_current <= tau2+signal_last_time_2
+                        phase_factor = cos(omega_strain*(t_current-tau2));
+                        H_eff = H_eff + strain_field_2 * phase_factor * T_ext_current;
+                    end
+                    
+                    % ========== 添加平均场相互作用项 ==========
+                    neighbor_list = neighbors{N_osc_label};
+                    for nb_idx = 1:length(neighbor_list)
+                        nb = neighbor_list(nb_idx);
+                        if nb ~= N_osc_label
+                            H_eff = H_eff + 2 * Lambda * real(T_int_expect_old(nb)) * T_int_current;
+                        end
+                    end
+                    
+                    % ========== 演化密度矩阵 ==========
+                    rho_next_temp(:,:,N_osc_label) = evolve_rho(rho_current, H_eff, dt, hbar);
+                end
+                
+                % 计算新的期望值
+                T_int_expect_new = zeros(N_osc, 1);
+                for N_osc_label = 1:N_osc
+                    rho_next = rho_next_temp(:,:,N_osc_label);
+                    T_int_current = stress_tensor_int_tot(:,:,N_osc_label);
+                    T_int_expect_new(N_osc_label) = trace(rho_next * T_int_current);
+                end
+                
+                % 检查收敛
+                error = norm(T_int_expect_new - T_int_expect_old) / (norm(T_int_expect_old) + eps);
+                if error < mean_field_tolerance
+                    converged = true;
+                end
+                
+                T_int_expect_old = T_int_expect_new;
+                mean_field_iter = mean_field_iter + 1;
+            end
+            
+            % 记录迭代信息
+            mean_field_iter_counts(t_idx) = mean_field_iter;
+            mean_field_errors(t_idx) = error;
+            
+            % 更新密度矩阵
+            rho = rho_next_temp;
+            
+        else
+            % ========== 原来的方法（无相互作用） ==========
+            for N_osc_label = 1:N_osc
+                rho_current = rho(:,:,N_osc_label);
+                T_ext_current = stress_tensor_ext_tot(:,:,N_osc_label);
+                H_0_current = H_0_ensemble(:,:,N_osc_label);
+                
+                H_current = H_0_current;
+                
+                if t_current >= tau1 && t_current <= tau1+signal_last_time_1
+                    phase_factor = cos(omega_strain*(t_current-tau1));
+                    H_current = H_current + strain_field_1 * phase_factor * T_ext_current;
+                end
+                
+                if t_current >= tau2 && t_current <= tau2+signal_last_time_2
+                    phase_factor = cos(omega_strain*(t_current-tau2));
+                    H_current = H_current + strain_field_2 * phase_factor * T_ext_current;
+                end
+                
+                % 演化密度矩阵
+                rho(:,:,N_osc_label) = evolve_rho(rho_current, H_current, dt, hbar);
+            end
+        end
+        
+        % ========== 计算和存储期望值 ==========
+        total_stress = 0;
+        for N_osc_label = 1:N_osc
+            rho_current = rho(:,:,N_osc_label);
+            T_ext_current = stress_tensor_ext_tot(:,:,N_osc_label);
+            T_expect = trace(rho_current * T_ext_current);
+            
+            stress_particle(t_idx+1, N_osc_label) = real(T_expect);
+            total_stress = total_stress + real(T_expect);
+        end
+        stress_expectation(t_idx+1) = total_stress / N_osc;  % 平均应力
+        
+        % 显示进度
+        if mod(t_idx, progress_step) == 0
+            fprintf('进度: %.1f%%, 时间: %.2f, 平均应力: %.4f\n', ...
+                100*t_idx/(Nt-1), t_current, stress_expectation(t_idx+1));
+            if use_mean_field
+                fprintf('  平均场迭代: %.1f, 误差: %.2e\n', ...
+                    mean(mean_field_iter_counts(1:t_idx)), mean_field_errors(t_idx));
+            end
+        end
+    end
+    
+    fprintf('\n演化完成！\n');
+    
+    
+    Amp = (max(stress_expectation)-min(stress_expectation))/2;
+    echo_window = floor(t_echo_theory*0.95/dt):floor(t_echo_theory*1.05/dt);
+    Amp_echo = (max(stress_expectation(echo_window))-min(stress_expectation(echo_window)))/2;
+    % ========== 绘图和分析 ==========
+    %     figure(1); clf;
+    %     hold on;
+    %
+    %     plot(dt*(1:size(stress_expectation,1)),stress_expectation)
+    %     plot([t_echo_theory t_echo_theory],[-1 1],'r-')
+    %     axis([0 dt*size(stress_expectation,1) -Amp*2 Amp*2])
+    %     hold off;
+    
+    %     % 显示几个代表性粒子的演化
+    %     subplot(1,2,2);
+    %     sample_particles = [1, floor(N_osc/4), floor(N_osc/2), floor(3*N_osc/4)];
+    %     sample_particles = sample_particles(sample_particles <= N_osc);
+    %     colors = lines(length(sample_particles));
+    %
+    %     hold on;
+    %     for i = 1:length(sample_particles)
+    %         plot(t, stress_particle(:, sample_particles(i)), '-', ...
+    %             'Color', colors(i,:), 'LineWidth', 0.5, ...
+    %             'DisplayName', sprintf('粒子 %d', sample_particles(i)));
+    %     end
+    %     xlabel('时间');
+    %     ylabel('单个粒子应力 ?T_i?');
+    %     title('代表性粒子的演化');
+    %     legend('Location', 'best');
+    %     grid on;
+    %     hold off;
+    
+    % ========== 保存数据 ==========
+    % save('echo_density_matrix.mat', 't', 'stress_expectation', 'stress_particle',      'Lambda', 'N_osc', 'energy_level_cut', 'tau1', 'tau2', 't_echo_theory',     'use_mean_field', 'T');
+    
+    
+    % filename1 = strcat('D:\Matlab_Save_Data\glass\echo\quantum_many_body\quantum_many_', num2str(rand_loop));
+    filename1 = strcat('E:\周迪\Matlab_save_data\glass\echo\quantum_many_body\quantum_many_', num2str(rand_loop));
+    save(filename1,'stress_expectation','T0','Lambda','use_mean_field','mean_field_tolerance','max_mean_field_iter','energy_level_cut','H_0_base','delta_energy_scale','strain_field_1','strain_field_2','stress_coeff_ext','rand_ext_coeff','rand_int_coeff','stress_tensor_ext','stress_tensor_int','dt','tau1','signal_last_time_1','tau2','signal_last_time_2','t_echo_theory');
+end
+
+% ========== 辅助函数：密度矩阵的RK4演化 ==========
+function rho_next = evolve_rho(rho_current, H, dt, hbar)
+% 使用RK4方法演化密度矩阵: dρ/dt = -(i/?)[H, ρ]
+
+% 计算k1 = f(rho_current)
+comm1 = H*rho_current - rho_current*H;
+k1 = -1i/hbar * comm1;
+
+% 计算k2 = f(rho_current + dt/2 * k1)
+rho_temp = rho_current + dt/2 * k1;
+comm2 = H*rho_temp - rho_temp*H;
+k2 = -1i/hbar * comm2;
+
+% 计算k3 = f(rho_current + dt/2 * k2)
+rho_temp = rho_current + dt/2 * k2;
+comm3 = H*rho_temp - rho_temp*H;
+k3 = -1i/hbar * comm3;
+
+% 计算k4 = f(rho_current + dt * k3)
+rho_temp = rho_current + dt * k3;
+comm4 = H*rho_temp - rho_temp*H;
+k4 = -1i/hbar * comm4;
+
+% RK4更新
+rho_next = rho_current + dt/6 * (k1 + 2*k2 + 2*k3 + k4);
+
+% 保持密度矩阵的性质：迹=1，厄米性，半正定
+% 1. 确保厄米性
+rho_next = (rho_next + rho_next')/2;
+
+% 2. 确保迹为1
+trace_val = trace(rho_next);
+if abs(trace_val - 1) > 1e-10
+    rho_next = rho_next / trace_val;
+end
+
+% 3. 确保半正定性（通过特征值截断）
+[V, D] = eig(rho_next);
+eigvals = diag(D);
+eigvals(eigvals < 0) = 0;  % 截断负特征值
+eigvals = eigvals / sum(eigvals);  % 重新归一化
+rho_next = V * diag(eigvals) * V';
+end

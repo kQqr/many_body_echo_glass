@@ -1,0 +1,374 @@
+rng('shuffle');
+% rand_loop_tot = 100;
+
+for rand_loop = 1:10
+    
+    %% 经典非线性振子的Echo效应模拟
+    % 关键：第二个脉冲实现速度反转，模拟量子π脉冲
+    % clear; close all; clc;
+    
+    load_data = 0;
+    if load_data == 1
+        filename1 = strcat('D:\Matlab_Save_Data\glass\echo\C_echo_many_body_temp',num2str(10));
+        load(filename1);
+    end
+    
+    %% 1. 参数设置（优化用于echo）
+    DOF = 1; % degrees of freedom for every particle
+    
+    lattice_N1 = 10;
+    lattice_N2 = 10;
+    lattice_N3 = 10;
+    a1 = [1 0 0];
+    a2 = [0 1 0];
+    a3 = [0 0 1];
+    coordination_num = 6;
+    
+    N_osc = lattice_N1*lattice_N2*lattice_N3; % 振子数量
+    m = 1.0;             % 质量
+    k_mean = 1.0;        % 平均刚度
+    k_std = 1; %0.6;        % 小的频率分散（echo更尖锐）
+    alpha = 0; %-1;          %
+    gamma = 0; %1;           %
+    eta = 0.000;        % 非常小的阻尼
+    
+    four_pi_epsilon_0 = 1; % 4 \pi \epsilon_0
+    eps0 = 1/(4*pi); % 真空介电常数
+    
+    % 时间参数
+    dt = 0.1; %0.005;          % 小时间步长
+    
+    % 脉冲参数
+    T0 = 2*pi*sqrt(m/k_mean);
+    tau1 = 5;           % 第一个脉冲的时刻
+    tau2 = 100*T0;           % 第二个脉冲的时刻   1000*2*pi*sqrt(m/k_mean)
+    % 理论echo时间
+    t_echo_theory = 2*tau2 - tau1;  % 2*60 - 20 = 100
+    fprintf('理论Echo时间: t_echo = 2*tau2 - tau1 = 2*%.0f - %.0f = %.0f\n', tau2, tau1, t_echo_theory);
+    
+    t_total = floor(t_echo_theory*1.1);
+    t = 0:dt:t_total;
+    Nt = length(t);
+    
+    T_pulse1 = 0.2;      % 第一个脉冲宽度
+    T_pulse2 = 0.2;      % 第二个脉冲宽度
+    A_pulse1 = 0.05;      % 第一个脉冲振幅（给初始速度）
+    A_pulse2 = 0.10;      % 第二个脉冲振幅（给初始速度）
+    
+    %% 2. 创建振子集合（不同频率）
+    k_values = zeros(N_osc,1);
+    for ns = 1:N_osc
+        dn = ns-N_osc/2;
+        k_values(ns) = k_mean+k_std*dn/N_osc;
+    end
+    omega0_values = sqrt(k_values ./ m);
+    
+    
+    %% 3. 按照晶格分布来生成多能级准粒子的平衡位置,PBC
+    coeff_num = 1+2+3+4+5; % 4次方对应15个参数
+    many_body_coeff = zeros(2,2+3*coeff_num);
+    label_bond = 0;
+    rand_coeff_1 = 2;
+    rand_coeff_2 = 0.1;
+    
+    if load_data == 0
+        many_body_adj_matrix_coeff = zeros(N_osc,coordination_num*(3*coeff_num+1));
+    end
+    
+    x_all = zeros(N_osc,1); % randomly generate all particle real-space positions
+    y_all = zeros(N_osc,1);
+    z_all = zeros(N_osc,1);
+    
+    for lattice_label1 = 1:lattice_N1
+        for lattice_label2 = 1:lattice_N2
+            for lattice_label3 = 1:lattice_N3
+                label_UC = lattice_label1+lattice_N1*(lattice_label2-1)+lattice_N1*lattice_N2*(lattice_label3-1);
+                r_temp = a1*lattice_label1+a2*lattice_label2+a3*lattice_label3;
+                x_all(label_UC,1) = r_temp(1);
+                y_all(label_UC,1) = r_temp(2);
+                z_all(label_UC,1) = r_temp(3);
+                
+                for coordination = 1:coordination_num
+                    if coordination == 1
+                        lattice_label_nn_1 = lattice_label1+1;
+                        if lattice_label_nn_1 > lattice_N1
+                            lattice_label_nn_1 = lattice_label_nn_1-lattice_N1;
+                        end
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 2
+                        lattice_label_nn_1 = lattice_label1-1;
+                        if lattice_label_nn_1 < 1
+                            lattice_label_nn_1 = lattice_label_nn_1+lattice_N1;
+                        end
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 3
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2+1;
+                        if lattice_label_nn_2 > lattice_N2
+                            lattice_label_nn_2 = lattice_label_nn_2-lattice_N2;
+                        end
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 4
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2-1;
+                        if lattice_label_nn_2 < 1
+                            lattice_label_nn_2 = lattice_label_nn_2+lattice_N2;
+                        end
+                        lattice_label_nn_3 = lattice_label3;
+                    elseif coordination == 5
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3+1;
+                        if lattice_label_nn_3 > lattice_N3
+                            lattice_label_nn_3 = lattice_label_nn_3-lattice_N3;
+                        end
+                    elseif coordination == 6
+                        lattice_label_nn_1 = lattice_label1;
+                        lattice_label_nn_2 = lattice_label2;
+                        lattice_label_nn_3 = lattice_label3-1;
+                        if lattice_label_nn_3 < 1
+                            lattice_label_nn_3 = lattice_label_nn_3+lattice_N3;
+                        end
+                    end
+                    
+                    label_nn_UC = lattice_label_nn_1+lattice_N1*(lattice_label_nn_2-1)+lattice_N1*lattice_N2*(lattice_label_nn_3-1);
+                    r_nn_temp = a1*lattice_label_nn_1+a2*lattice_label_nn_2+a3*lattice_label_nn_3;
+                    
+                    if load_data == 0
+                        many_body_adj_matrix_coeff(label_UC,(3*coeff_num+1)*(coordination-1)+1) = label_nn_UC;
+                        many_body_adj_matrix_coeff(label_UC,(3*coeff_num+1)*(coordination-1)+2:(3*coeff_num+1)*coordination) = nan(1,3*coeff_num);
+                        
+                        label_bond = label_bond+1;
+                        many_body_coeff(2*label_bond-1,1) = label_UC; % site i
+                        many_body_coeff(2*label_bond-1,2) = label_nn_UC; % site j
+                        
+                        many_body_coeff(2*label_bond-1,3:end) = [0 0 0     1 0 0     0 1 0     2 0 0     1 1 0     0 2 0     3 0 0     2 1 0     1 2 0     0 3 0     4 0 rand_coeff_2*rand(1)     3 1 0     2 2 nan     1 3 0     0 4 rand_coeff_2*rand(1)];
+                        % many_body_coeff(2*label_bond-1,5:3:end) = rand_coeff_2*rand(1,coeff_num);
+                        many_body_coeff(2*label_bond-1,11) = many_body_coeff(2*label_bond-1,8);
+                        many_body_coeff(2*label_bond-1,20) = many_body_coeff(2*label_bond-1,14);
+                        many_body_coeff(2*label_bond-1,29) = many_body_coeff(2*label_bond-1,26);
+                        many_body_coeff(2*label_bond-1,32) = many_body_coeff(2*label_bond-1,23);
+                        many_body_coeff(2*label_bond-1,44) = many_body_coeff(2*label_bond-1,38);
+                        many_body_coeff(2*label_bond-1,47) = many_body_coeff(2*label_bond-1,35);
+                        
+                        many_body_coeff(2*label_bond-1,41) = rand_coeff_1*rand(1); % a_{ij}^{2,2}
+                        for n_temp = 1:coeff_num
+                            many_body_coeff(2*label_bond-0,3:3:end) = many_body_coeff(2*label_bond-1,4:3:end);
+                            many_body_coeff(2*label_bond-0,4:3:end) = many_body_coeff(2*label_bond-1,3:3:end);
+                            many_body_coeff(2*label_bond-0,5:3:end) = many_body_coeff(2*label_bond-1,5:3:end);
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    if load_data == 0
+        for ns1 = 1:N_osc
+            for coordination = 1:coordination_num
+                ns2 = many_body_adj_matrix_coeff(ns1,(3*coeff_num+1)*(coordination-1)+1);
+                for nb1 = 1:size(many_body_coeff,1)
+                    ns1_temp = many_body_coeff(nb1,1);
+                    ns2_temp = many_body_coeff(nb1,2);
+                    if ns1 == ns1_temp && ns2 == ns2_temp
+                        many_body_adj_matrix_coeff(ns1,(3*coeff_num+1)*(coordination-1)+2:(3*coeff_num+1)*coordination) = many_body_coeff(nb1,3:end);
+                    end
+                end
+            end
+        end
+    end
+    
+    %% 4. 初始化位移和速度
+    u_all = zeros(N_osc, Nt); % the virtual displacement of the particle away from equilibrium
+    v_all = zeros(N_osc, Nt); % the virtual velocity of the particle
+    
+    % 所有粒子初始状态为零
+    for i = 1:N_osc
+        u_all(i, 1) = 0;
+        v_all(i, 1) = 0;
+    end
+    
+    %% 5. 使用RK4算法进行时间积分（修正方向和符号）
+    fprintf('开始时间积分...\n');
+    tic;
+    
+    % 准备平衡位置矩阵
+    r_eq = [x_all, y_all, z_all];
+    
+    label_F_dipole = 0;
+    F_dipole_rec_max = zeros(2,1);
+    
+    % 主时间循环
+    for nt = 1:Nt-1
+        current_t = t(nt);
+        
+        % 当前时刻的位移和速度
+        u_current = u_all(:, nt);
+        v_current = v_all(:, nt);
+        
+        % 初始化RK4系数
+        k_u = zeros(N_osc, 3, 4);
+        k_v = zeros(N_osc, 3, 4);
+        
+        % RK4的四个步骤
+        for rk_step = 1:4
+            % 计算当前步骤的时间
+            if rk_step == 1
+                t_rk = current_t;
+                dt_factor = 0;
+            elseif rk_step == 2 || rk_step == 3
+                t_rk = current_t + dt/2;
+                dt_factor = dt/2;
+            else
+                t_rk = current_t + dt;
+                dt_factor = dt;
+            end
+            
+            % 计算当前步骤的位移和速度
+            if rk_step == 1
+                u_rk = u_current;
+                v_rk = v_current;
+            else
+                if rk_step == 2
+                    coeff_u = k_u(:,1);
+                    coeff_v = k_v(:,1);
+                elseif rk_step == 3
+                    coeff_u = k_u(:,2);
+                    coeff_v = k_v(:,2);
+                else
+                    coeff_u = k_u(:,3);
+                    coeff_v = k_v(:,3);
+                end
+                
+                u_rk = u_current + dt_factor * coeff_u;
+                v_rk = v_current + dt_factor * coeff_v;
+            end
+            
+            % 计算外场力
+            F_ext = zeros(N_osc, 1);
+            if t_rk >= tau1 && t_rk < tau1 + T_pulse1
+                F_ext(:, 1) = A_pulse1 / T_pulse1;
+            end
+            if t_rk >= tau2 && t_rk < tau2 + T_pulse2
+                F_ext(:, 1) = A_pulse2 / T_pulse2;
+            end
+            
+            % 计算偶极-偶极力
+            F_dipole = zeros(N_osc, 1);
+            for i = 1:N_osc
+                
+                u_i = u_rk(i);
+                r_i_eq = r_eq(i, :);
+                
+                for coordination = 1:coordination_num
+                    j = many_body_adj_matrix_coeff(i,(3*coeff_num+1)*(coordination-1)+1);
+                    poly_power_i = many_body_adj_matrix_coeff(i,(3*coeff_num+1)*(coordination-1)+2:3:(3*coeff_num+1)*coordination);
+                    poly_power_j = many_body_adj_matrix_coeff(i,(3*coeff_num+1)*(coordination-1)+3:3:(3*coeff_num+1)*coordination);
+                    poly_coeff_ij = many_body_adj_matrix_coeff(i,(3*coeff_num+1)*(coordination-1)+4:3:(3*coeff_num+1)*coordination);
+                    
+                    u_j = u_rk(j);
+                    F_ij = 0;
+                    for poly_num = 1:coeff_num
+                        F_ij = F_ij - poly_coeff_ij(poly_num) * poly_power_i(poly_num) * u_i^poly_power_i(poly_num) * u_j^poly_power_j(poly_num);
+                    end
+                    % F_ij = poly_coeff_ij*(-beta_ij_2(i,j)*dot(u_j,u_j)-beta_ij(i,j)*u_j.*u_i -J_ij(i,j)*dot(u_j,u_j)*u_i);
+                    
+                    F_dipole(i) = F_dipole(i) + F_ij;
+                    
+                    label_F_dipole = label_F_dipole+1;
+                    F_dipole_rec_max(label_F_dipole) = max(max(abs(F_dipole)));
+                    
+                end
+            end
+            
+            % 计算加速度
+            a_rk = zeros(N_osc, 1);
+            for i = 1:N_osc
+                k_i = k_values(i);
+                u_i = u_rk(i);
+                v_i = v_rk(i);
+                
+                % 弹簧力
+                F_spring = -k_i * u_i - alpha * u_i^2 - gamma * u_i^3;
+                
+                % 阻尼力
+                F_damping = -eta * v_i;
+                
+                % 总力
+                F_total = F_spring + F_damping + F_dipole(i, 1) + F_ext(i, 1);
+                
+                
+                % 加速度
+                a_rk(i) = F_total / m;
+                
+                %             if a_rk(i, 3) ~= 0
+                %                 1
+                %                 break
+                %             end
+            end
+            
+            % 保存RK4系数
+            k_u(:,rk_step) = v_rk;
+            k_v(:,rk_step) = a_rk;
+        end
+        
+        % 组合RK4系数
+        u_next = u_current + (dt/6) * (k_u(:,1) + 2*k_u(:,2) + 2*k_u(:,3) + k_u(:,4));
+        v_next = v_current + (dt/6) * (k_v(:,1) + 2*k_v(:,2) + 2*k_v(:,3) + k_v(:,4));
+        
+        % 存储结果
+        u_all(:, nt+1) = u_next(:);
+        v_all(:, nt+1) = v_next(:);
+        
+        % 显示进度
+        if mod(nt, 50) == 0 || nt == Nt-1
+            fprintf('进度: %.1f%% (t=%.2f)\n', 100*nt/(Nt-1), current_t);
+            current_total_z = sum(u_all(:, nt+1)) / N_osc;
+            fprintf('当前平均z位移: %.6f\n', current_total_z);
+        end
+    end
+    
+    toc;
+    fprintf('RK4积分完成！\n');
+    
+    F_dipole_max = max(F_dipole_rec_max);
+    
+    %% 6. 计算总响应
+    u_sum = zeros(Nt,1);
+    for nt = 1:Nt
+        for ns = 1:N_osc
+            u_sum(nt,1) = u_sum(nt,1) + u_all(ns,nt); % 使用x方向位移
+        end
+    end
+    u_sum = u_sum/N_osc;
+    
+    Amp = max(max(max(u_all)));
+    
+    % figure(1); clf;
+    % hold on;
+    % plot(t,u_all(1,:))
+    % axis([0 max(t) -Amp*1.1 Amp*1.1])
+    % hold off;
+    %
+    % figure(4); clf;
+    % hold on;
+    % plot(t,u_sum(:))
+    % plot([t_echo_theory t_echo_theory],[-0.1 0.1],'r-')
+    % % axis([0 max(t) -Amp*1.1 Amp*1.1])
+    % hold off;
+    
+    
+    % filename1 = strcat('D:\Matlab_Save_Data\glass\echo\C_echo_many_body_temp',num2str(10));
+    % save(filename1,'many_body_adj_matrix_coeff');
+    
+    
+    %filename1 = strcat('D:\Matlab_Save_Data\hexbug\hexbug_chain\hexbug_chain_snake',num2str(1),'_',num2str(9));
+    filename1 = strcat('E:\周迪\Matlab_save_data\glass\echo\classical_echo\classical_many_body\classical_many_', num2str(rand_loop));
+    save(filename1, 't_echo_theory','u_sum','N_osc','m','DOF','k_mean','k_std','alpha','gamma','eta','dt','tau1','tau2','T_pulse1','T_pulse2','A_pulse1','A_pulse2','T0');
+    
+end
+
+
+
